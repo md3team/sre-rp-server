@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "habirank-server",
+  "version": "${version}",
+  "name": "残月列车PRO排位（ranked play）显示系统 (服务端)",
+  "description": "残月列车PRO排位显示系统服务端模块：负责对局结算、段位计算与管理、第三方数据库持久化及 S2C 段位推送。所有排位算分逻辑均在服务端完成，客户端可选安装以接收段位变化展示。",
+  "authors": [
+    "catmoon train team",
+    "kuaite_15"
+  ],
+  "license": "GPL-3.0-only",
+  "environment": "server",
+  "entrypoints": {
+    "main": [
+      "cn.habi.rank.server.HabiRankServer"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "starrailexpress": "*"
+  }
+}

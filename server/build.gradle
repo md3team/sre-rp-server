@@ -1,0 +1,13 @@
+dependencies {
+    // SRE 4.3.5（编译期依赖其事件/组件/角色 API；jar 由 reference 构建产出后复制进来）
+    // 守卫：jar 未就位时跳过，保证 :client 可独立构建；此时 :server:compileJava 会因缺类而失败属预期
+    def sreJar = file("libs/starrailexpress-4.3.5.jar")
+    if (sreJar.exists()) {
+        modImplementation files(sreJar)
+    } else {
+        logger.lifecycle("[habirank] server/libs/starrailexpress-4.3.5.jar 不存在，跳过 SRE 依赖（先构建 reference 后复制）")
+    }
+    // SRE 传递依赖：Cardinal Components（其组件签名需要）
+    modImplementation "org.ladysnake.cardinal-components-api:cardinal-components-base:${project.cca_version}"
+    modImplementation "org.ladysnake.cardinal-components-api:cardinal-components-world:${project.cca_version}"
+}
