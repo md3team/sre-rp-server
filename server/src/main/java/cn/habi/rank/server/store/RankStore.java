@@ -20,6 +20,9 @@ public interface RankStore {
 
     RankProfile get(UUID uuid);
 
+    /** 按玩家名查找档案（区分大小写精确匹配），找不到返回 null。 */
+    RankProfile getByName(String name);
+
     Collection<RankProfile> all();
 
     void markDirty();

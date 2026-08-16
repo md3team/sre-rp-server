@@ -9,7 +9,6 @@ import cn.habi.rank.common.TierResult;
 import cn.habi.rank.server.profile.RankProfile;
 import cn.habi.rank.server.store.RankStore;
 import io.wifi.starrailexpress.cca.SREGameRoundEndComponent;
-import io.wifi.starrailexpress.stats.PlayerStatsManager;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -17,13 +16,14 @@ import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 /**
  * 结算核心（服务端唯一算分，客户端零算分）。
  * <p>
- * 流程：收集（快照阵营 + 延迟读取最终胜负）→ 资格门槛 → 查表 → 保护规则 → 落库 → S2C 推送。
+ * 流程：收集（快照阵营 + 延迟读取最终胜负）→ 查表 → 保护规则 → 落库 → S2C 推送。
  */
 public final class SettlementService {
 
@@ -46,6 +46,18 @@ public final class SettlementService {
         }
         MinecraftServer server = level.getServer();
         int settled = 0;
+
+        // ---- 房间段位快照：仅统计实际参与结算（有阵营）的玩家，用于段位比例修正 ----
+        // 观战/无角色玩家不参与房间人数统计；档案缺失按初始分 C 兜底（理论上进服即建档不会发生）
+        Map<UUID, RankTier> roomTiers = new HashMap<>();
+        for (UUID uuid : wins.keySet()) {
+            if (!factions.containsKey(uuid)) {
+                continue;
+            }
+            RankProfile p = store.get(uuid);
+            roomTiers.put(uuid, p != null ? RankTier.byScore(p.rankScore) : RankTier.C);
+        }
+
         for (Map.Entry<UUID, Boolean> entry : wins.entrySet()) {
             UUID uuid = entry.getKey();
             Faction faction = factions.get(uuid);
@@ -55,7 +67,7 @@ public final class SettlementService {
             boolean win = Boolean.TRUE.equals(entry.getValue());
             String name = names.getOrDefault(uuid, uuid.toString());
             try {
-                settleOne(server, uuid, name, faction, win, store, config);
+                settleOne(server, uuid, name, faction, win, store, config, roomTiers);
                 settled++;
             } catch (Exception e) {
                 LOGGER.error("[HabiRank] 玩家 {} 结算异常", name, e);
@@ -67,30 +79,33 @@ public final class SettlementService {
     }
 
     private static void settleOne(MinecraftServer server, UUID uuid, String name, Faction faction,
-                                  boolean win, RankStore store, RankConfig config) {
+                                  boolean win, RankStore store, RankConfig config,
+                                  Map<UUID, RankTier> roomTiers) {
         RankProfile profile = store.getOrCreate(uuid, name);
 
-        // ---- 门槛之前的无条件计数（无论是否过门槛，都累计场次与阵营次数） ----
+        // ---- 无条件累计场次与阵营次数 ----
         profile.totalGames++;
-        int factionCountIncludingThisGame = profile.factionCount(faction) + 1;
         if (faction.countsTowardGate) {
             profile.bumpFaction(faction);
         }
         profile.lastSettledAt = System.currentTimeMillis();
 
-        // ---- 资格门槛：总场次 >= 20 或 游戏时长 >= 1 天 ----
-        boolean totalGate = profile.totalGames >= config.gateTotalGames
-                || playTimeTicks(uuid) >= config.gatePlayTimeTicks;
-        // ---- 阵营门槛：该阵营（计数类）游玩 >= 5 次（含本局） ----
-        boolean factionGate = !config.factionGateEnabled || !faction.countsTowardGate
-                || factionCountIncludingThisGame >= config.factionGateGames;
-        if (!totalGate || !factionGate) {
-            return; // 未定级：只计数不改分
-        }
-
         // ---- 查表算分（按结算前段位） ----
         RankTier tier = RankTier.byScore(profile.rankScore);
         int delta = ScoreTable.delta(tier, faction.column, win);
+
+        // ---- 房间段位比例修正（逆风减免 / 顺风加罚） ----
+        boolean roomAdjusted = false;
+        if (config.roomRatioEnabled) {
+            int adjusted = applyRoomAdjust(delta, tier, roomTiers, win, config);
+            if (adjusted != delta) {
+                LOGGER.info("[HabiRank] {} 房间段位修正 {}→{}（高{}低{} / 共{}）",
+                        name, delta, adjusted,
+                        countHigher(tier, roomTiers), countLower(tier, roomTiers), roomTiers.size());
+                delta = adjusted;
+                roomAdjusted = true;
+            }
+        }
 
         int before = profile.rankScore;
         int after = Math.max(0, before + delta);
@@ -125,15 +140,67 @@ public final class SettlementService {
             if (protectionUsed) {
                 player.sendSystemMessage(Component.literal("§6[HabiRank] §e升段保护生效：本局不掉段。"));
             }
+            if (roomAdjusted) {
+                // 用方向判定提示文案（delta 正负无法区分顺/逆风：顺风获胜加分变小后仍为正）
+                boolean uphill = roomTiers.size() >= 2
+                        && countHigher(tier, roomTiers) / (double) roomTiers.size() > config.roomRatioThreshold;
+                String tip = uphill
+                        ? (win ? "逆风局额外加分" : "逆风局少扣分")
+                        : (win ? "顺风局加分减少" : "顺风局额外扣分");
+                player.sendSystemMessage(Component.literal("§6[HabiRank] §e房间段位比例修正生效：" + tip + "。"));
+            }
         }
     }
 
-    /** 从 SRE 玩家统计取累计游戏时长（tick）；不可用时返回 0 */
-    private static long playTimeTicks(UUID uuid) {
-        try {
-            return PlayerStatsManager.get(uuid).getTotalPlayTime();
-        } catch (Throwable t) {
-            return 0;
+    /**
+     * 房间段位比例修正：
+     * <ul>
+     *   <li>房间内高段位玩家占比 &gt; 阈值（逆风局）：胜 ×（1+幅度）额外加分，负 ×（1-幅度）少扣分</li>
+     *   <li>房间内低段位玩家占比 &gt; 阈值（顺风局）：胜 ×（1-幅度）加分减少，负 ×（1+幅度）多扣分</li>
+     * </ul>
+     * 段位按大段（RankTier）比较；同段位不计入高/低。单人房不修正。
+     */
+    private static int applyRoomAdjust(int delta, RankTier myTier, Map<UUID, RankTier> roomTiers,
+                                       boolean win, RankConfig config) {
+        int total = roomTiers.size();
+        if (total < 2) {
+            return delta;
         }
+        int higher = countHigher(myTier, roomTiers);
+        int lower = countLower(myTier, roomTiers);
+
+        double factor;
+        if (higher / (double) total > config.roomRatioThreshold) {
+            // 逆风局：人多打不过的高段位房间
+            factor = win ? 1 + config.roomRatioAdjust : 1 - config.roomRatioAdjust;
+        } else if (lower / (double) total > config.roomRatioThreshold) {
+            // 顺风局：碾压低段位房间
+            factor = win ? 1 - config.roomRatioAdjust : 1 + config.roomRatioAdjust;
+        } else {
+            return delta;
+        }
+        return delta == 0 ? 0 : (int) Math.round(delta * factor);
+    }
+
+    /** 房间内段位高于我的玩家数（按大段） */
+    private static int countHigher(RankTier myTier, Map<UUID, RankTier> roomTiers) {
+        int n = 0;
+        for (RankTier t : roomTiers.values()) {
+            if (t.minScore > myTier.minScore) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 房间内段位低于我的玩家数（按大段） */
+    private static int countLower(RankTier myTier, Map<UUID, RankTier> roomTiers) {
+        int n = 0;
+        for (RankTier t : roomTiers.values()) {
+            if (t.minScore < myTier.minScore) {
+                n++;
+            }
+        }
+        return n;
     }
 }

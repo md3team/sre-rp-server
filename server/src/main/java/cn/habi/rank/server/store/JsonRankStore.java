@@ -68,6 +68,19 @@ public class JsonRankStore implements RankStore {
     }
 
     @Override
+    public RankProfile getByName(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        for (RankProfile p : profiles.values()) {
+            if (name.equalsIgnoreCase(p.name)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    @Override
     public Collection<RankProfile> all() {
         return profiles.values();
     }

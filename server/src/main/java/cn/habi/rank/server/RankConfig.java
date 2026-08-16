@@ -17,7 +17,8 @@ import java.util.Map;
 
 /**
  * 排位配置（config/habirank.json）。
- * 含：资格门槛、阵营映射覆盖、MySQL 连接（M3 启用）。
+ * 玩家进服即建档、对局结算直接计分（无资格前置要求）。
+ * 含：阵营映射覆盖、MySQL 连接（M3 启用）。
  */
 public class RankConfig {
 
@@ -26,16 +27,15 @@ public class RankConfig {
 
     /** 总开关 */
     public boolean enabled = true;
-    /** 资格门槛：总场次 >= 该值（与游戏时长二选一） */
-    public int gateTotalGames = 20;
-    /** 资格门槛：游戏时长（tick）>= 该值，24000 tick = 1 个游戏日 */
-    public long gatePlayTimeTicks = 24000L;
-    /** 阵营门槛：每个计数阵营至少游玩次数 */
-    public int factionGateGames = 5;
-    /** 结算是否需要阵营门槛（关闭后仅总门槛生效） */
-    public boolean factionGateEnabled = true;
     /** 排名榜显示条数 */
     public int leaderboardSize = 10;
+
+    /** 房间段位比例修正开关（默认开） */
+    public boolean roomRatioEnabled = true;
+    /** 触发阈值：房间内高/低段位玩家占比超过该值即触发修正（默认 30%） */
+    public double roomRatioThreshold = 0.30;
+    /** 修正幅度：逆风局 胜×（1+幅度）/负×（1-幅度）；顺风局 胜×（1-幅度）/负×（1+幅度） */
+    public double roomRatioAdjust = 0.30;
 
     /** 角色ID → 阵营 覆盖表（优先级高于自动推断），例："tmm:sheriff" → "SHERIFF" */
     public Map<String, String> roleFactionOverrides = new LinkedHashMap<>();

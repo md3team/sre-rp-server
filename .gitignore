@@ -18,3 +18,7 @@ Thumbs.db
 # Minecraft
 run/
 *.log
+
+# 第三方编译依赖 jar（由 reference 构建产出后复制进来，不纳入版本控制）
+server/libs/
+client/libs/

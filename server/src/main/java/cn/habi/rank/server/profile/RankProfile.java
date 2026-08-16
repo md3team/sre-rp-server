@@ -20,10 +20,10 @@ public class RankProfile {
     /** 技术分（ELO）：初始 1000，胜 +50 / 负 -10 */
     public int elo = RankMath.INITIAL_ELO;
 
-    /** 总场次（用于资格门槛：场次 >= 20） */
+    /** 总场次（累计对局数） */
     public int totalGames = 0;
 
-    /** 各阵营游玩次数（用于阵营门槛：每个计数阵营 >= 5；中偏狼不计入） */
+    /** 各阵营游玩次数（中偏狼不计入） */
     public final Map<Faction, Integer> factionCounts = new EnumMap<>(Faction.class);
 
     /**

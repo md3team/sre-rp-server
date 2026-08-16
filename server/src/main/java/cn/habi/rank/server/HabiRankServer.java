@@ -7,7 +7,9 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,6 +47,15 @@ public class HabiRankServer implements ModInitializer {
 
         // 结算管线
         GameEndListener.register(store, CONFIG);
+
+        // 玩家进服即建档（无排位前置要求）
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayer player = handler.getPlayer();
+            if (store.get(player.getUUID()) == null) {
+                store.getOrCreate(player.getUUID(), player.getGameProfile().getName());
+                store.markDirty();
+            }
+        });
 
         // 指令
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
